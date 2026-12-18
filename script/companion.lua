@@ -21,7 +21,7 @@ local get_repair_tools = function()
     return repair_tools
   end
   repair_tools = {}
-  for k, item in pairs (game.item_prototypes) do
+  for k, item in pairs (prototypes.item) do
     if item.type == "repair-tool" then
       repair_tools[item.name] = true
     end
@@ -35,8 +35,8 @@ local get_fuel_items = function()
     return fuel_items
   end
   fuel_items = {}
-  for k, item in pairs (game.item_prototypes) do
-    if item.fuel_value > 0 and item.fuel_category == "chemical" then
+  for k, item in pairs (prototypes.item) do
+    if (item.fuel_value or 0) > 0 and item.fuel_category == "chemical" then
       table.insert(fuel_items, {name = item.name, count = 1, fuel_top_speed_multiplier = item.fuel_top_speed_multiplier})
     end
   end
@@ -74,9 +74,11 @@ end
 
 
 local get_speed_boost = function(burner)
-  local burning = burner.currently_burning
-  if not burning then return 1 end
-  return burning.fuel_top_speed_multiplier
+  -- Since 2.0 this is {name = item prototype, quality = ...}.
+  local burning = burner and burner.currently_burning
+  local item = burning and burning.name
+  if not item then return 1 end
+  return item.fuel_top_speed_multiplier or 1
 end
 
 local rotate_vector = function(vector, orientation)
@@ -137,7 +139,7 @@ local adjust_follow_behavior = function(player)
   elseif player.character then
     local walking_state = player.character.walking_state
     if walking_state.walking then
-      shift = rotate_vector({0, -speed * 15}, walking_state.direction / 8)
+      shift = rotate_vector({0, -speed * 15}, walking_state.direction / 16)
     end
   end
 
@@ -162,8 +164,12 @@ local adjust_follow_behavior = function(player)
   end
 end
 
+-- Forces whose players get no companions.
+local no_companion_forces = {hivemind = true}
+
 local Companion = {}
 Companion.metatable = {__index = Companion}
+if script.register_metatable then script.register_metatable("companion", Companion.metatable) end
 
 Companion.new = function(entity, player)
 
@@ -196,7 +202,7 @@ Companion.new = function(entity, player)
 
   setmetatable(companion, Companion.metatable)
   script_data.companions[entity.unit_number] = companion
-  script.register_on_entity_destroyed(entity)
+  script.register_on_object_destroyed(entity)
 
   companion:try_to_refuel()
   companion:set_active()
@@ -260,8 +266,10 @@ function Companion:clear_active()
 end
 
 function Companion:clear_speed_sticker()
+  self.sticker_ttl = nil
+  if script_data.boosted then script_data.boosted[self.unit_number] = nil end
   if not self.speed_sticker then return end
-  self.speed_sticker.destroy()
+  if self.speed_sticker.valid then self.speed_sticker.destroy() end
   self.speed_sticker = nil
 end
 
@@ -276,7 +284,8 @@ function Companion:get_speed_sticker()
     force = self.entity.force,
     position = self.entity.position
   }
-  self.speed_sticker.active = false
+  -- A sticker can no longer be frozen with active = false, so hold_speed_stickers
+  -- puts its remaining time back every tick to keep the boost steady.
   return self.speed_sticker
 end
 
@@ -297,7 +306,11 @@ function Companion:set_speed(speed)
     self:clear_speed_sticker()
   else
     local sticker = self:get_speed_sticker()
-    sticker.time_to_live = 1 + ((sticker_life/10) * ratio)
+    if not sticker then return end
+    self.sticker_ttl = math.max(1, math.min(sticker_life, math.floor(1 + ((sticker_life/10) * ratio))))
+    sticker.time_to_live = self.sticker_ttl
+    script_data.boosted = script_data.boosted or {}
+    script_data.boosted[self.unit_number] = true
   end
   --game.print(self.speed.." - "..self.entity.speed)
 end
@@ -355,7 +368,7 @@ function Companion:robot_spawned(robot)
   self:set_active()
   self.robots[robot.unit_number] = robot
   robot.destructible = false
-  robot.minable = false
+  robot.minable_flag = false
   self.entity.surface.create_entity
   {
     name = "inserter-beam",
@@ -490,7 +503,8 @@ function Companion:update()
 end
 
 function Companion:say(string)
-  self.entity.surface.create_entity{name = "tutorial-flying-text", position = {self.entity.position.x, self.entity.position.y - 2.5}, text = string or "??"}
+  if not (self.player and self.player.valid) then return end
+  self.player.create_local_flying_text{position = {self.entity.position.x, self.entity.position.y - 2.5}, text = string or "??"}
 end
 
 function Companion:on_destroyed()
@@ -782,6 +796,21 @@ local ghost_types =
   ["tile-ghost"] = true
 }
 
+-- Item requests are a list of {name, count, quality} since 2.0; older shapes map name to count.
+local each_request = function(requests)
+  local list = {}
+  for key, value in pairs (requests or {}) do
+    if type(value) == "table" then
+      local name = value.name
+      if type(name) == "table" then name = name.name end
+      if name then list[#list + 1] = {name = name, count = value.count or 1} end
+    else
+      list[#list + 1] = {name = key, count = value}
+    end
+  end
+  return list
+end
+
 local item_request_types =
 {
   ["entity-ghost"] = true,
@@ -845,11 +874,15 @@ function Companion:try_to_find_work(search_area)
   local force = self.entity.force
   local entities = self.entity.surface.find_entities_filtered{area = search_area, force = force}
 
-  local current_items = self:get_inventory().get_contents()
+  -- get_contents is a list of {name, count, quality} since 2.0.
+  local current_items = {}
+  for k, stack in pairs (self:get_inventory().get_contents()) do
+    current_items[stack.name] = (current_items[stack.name] or 0) + stack.count
+  end
   local can_take_from_player = self:distance(self.player.position) <= follow_range and self.entity.surface == self.player.surface
 
   local has_or_can_take = function(item)
-    if current_items[item.name] or 0 >= item.count then
+    if (current_items[item.name] or 0) >= (item.count or 1) then
       return true
     end
     if not can_take_from_player then return end
@@ -887,7 +920,7 @@ function Companion:try_to_find_work(search_area)
       local ghost_name = entity.ghost_name
       if not attempted_ghost_names[ghost_name] then
         local item = entity.ghost_prototype.items_to_place_this[1]
-        if has_or_can_take(item) then
+        if item and has_or_can_take({name = item.name, count = item.count or 1}) then
           if not self.moving_to_destination then
             self:set_job_destination(entity.position)
           end
@@ -898,11 +931,11 @@ function Companion:try_to_find_work(search_area)
         end
       end
       if item_request_types[entity_type] and attempted_ghost_names[ghost_name] == 1 then
-        local items = entity.item_requests
-        for name, item_count in pairs (items) do
+        for _, request in pairs (each_request(entity.item_requests)) do
+          local name = request.name
           if not attempted_proxy_items[name] then
             attempted_proxy_items[name] = true
-            if has_or_can_take({name = name, count = item_count}) then
+            if has_or_can_take({name = name, count = request.count}) then
               max_item_type_count = max_item_type_count - 1
             end
           end
@@ -919,7 +952,7 @@ function Companion:try_to_find_work(search_area)
           end
         else
           local item = upgrade_target.items_to_place_this[1]
-          if has_or_can_take(item) then
+          if item and has_or_can_take({name = item.name, count = item.count or 1}) then
             if not self.moving_to_destination then
               self:set_job_destination(entity.position)
             end
@@ -943,11 +976,11 @@ function Companion:try_to_find_work(search_area)
     end
 
     if entity_type == "item-request-proxy" and entity.is_registered_for_construction() then
-      local items = entity.item_requests
-      for name, item_count in pairs (items) do
+      for _, request in pairs (each_request(entity.item_requests)) do
+        local name = request.name
         if not attempted_proxy_items[name] then
           attempted_proxy_items[name] = true
-          if has_or_can_take({name = name, count = item_count}) then
+          if has_or_can_take({name = name, count = request.count}) then
             if not self.moving_to_destination then
               self:set_job_destination(entity.position)
             end
@@ -971,7 +1004,8 @@ function Companion:try_to_find_work(search_area)
     if entity.type == "cliff" then
       if not attempted_cliff_names[entity.name] and entity.is_registered_for_deconstruction(force) then
         local item_name = entity.prototype.cliff_explosive_prototype
-        if has_or_can_take({name = item_name, count = 1}) then
+        if type(item_name) ~= "string" then item_name = item_name and item_name.name end
+        if item_name and has_or_can_take({name = item_name, count = 1}) then
           if not self.moving_to_destination then
             self:set_job_destination(entity.position)
           end
@@ -1022,7 +1056,7 @@ function Companion:change_force(force)
 end
 
 local on_built_entity = function(event)
-  local entity = event.created_entity
+  local entity = event.entity or event.created_entity
   if not (entity and entity.valid) then return end
 
   if entity.name ~= "companion" then
@@ -1037,7 +1071,7 @@ local on_built_entity = function(event)
 end
 
 local on_entity_destroyed = function(event)
-  local companion = get_companion(event.unit_number)
+  local companion = get_companion(event.useful_id or event.unit_number)
   if not companion then return end
   companion:on_destroyed()
 end
@@ -1206,7 +1240,23 @@ local check_follow_update = function(event)
   end
 end
 
+local hold_speed_stickers = function()
+  local boosted = script_data.boosted
+  if not boosted then return end
+  for unit_number in pairs(boosted) do
+    local companion = get_companion(unit_number)
+    local sticker = companion and companion.speed_sticker
+    if sticker and sticker.valid and companion.sticker_ttl then
+      sticker.time_to_live = companion.sticker_ttl
+    else
+      boosted[unit_number] = nil
+      if companion then companion.speed_sticker = nil; companion.sticker_ttl = nil; companion.speed = nil end
+    end
+  end
+end
+
 local on_tick = function(event)
+  hold_speed_stickers()
   update_active_companions(event)
   check_job_search(event)
   check_follow_update(event)
@@ -1372,16 +1422,29 @@ local on_player_joined_game = function(event)
 
 end
 
+local give_starting_companions
+
 local on_player_changed_force = function(event)
   local player_data = script_data.player_data[event.player_index]
-  if not player_data then return end
+  if not player_data then
+    -- Someone who was the hive when the game handed out companions gets theirs on leaving it.
+    local player = game.get_player(event.player_index)
+    if player then give_starting_companions(player) end
+    return
+  end
 
   local player = game.get_player(event.player_index)
   local force = player.force
   for unit_number, bool in pairs (player_data.companions) do
     local companion = get_companion(unit_number)
     if companion then
-      companion:change_force(force)
+      if no_companion_forces[force.name] then
+        -- A player who became the hive (Hive Commander Evolved) has no body for drones to follow.
+        companion.entity.destroy()
+        companion:on_destroyed()
+      else
+        companion:change_force(force)
+      end
     end
   end
 end
@@ -1516,9 +1579,18 @@ end
 
 local get_blueprint_area = function(player, offset)
 
-  local entities = player.get_blueprint_entities()
+  -- The blueprint may be an item in the cursor or a record from the library.
+  local entities
+  pcall(function()
+    local stack = player.cursor_stack
+    if stack and stack.valid_for_read and stack.is_blueprint then
+      entities = stack.get_blueprint_entities()
+    elseif player.cursor_record and player.cursor_record.valid then
+      entities = player.cursor_record.get_blueprint_entities()
+    end
+  end)
 
-  if not entities then
+  if not (entities and next(entities)) then
     -- Tile blueprint
     local r = dissect_area_size
     return {left_top = {x = offset.x - r, y = offset.y - r}, right_bottom = {x = offset.x + r, y = offset.y + r}}
@@ -1546,7 +1618,8 @@ end
 local on_pre_build = function(event)
   local player = game.get_player(event.player_index)
 
-  if not (player.is_cursor_blueprint()) then return end
+  local ok, is_blueprint = pcall(function() return player.is_cursor_blueprint() end)
+  if not (ok and is_blueprint) then return end
 
   if not player.is_shortcut_toggled("companion-construction-toggle") then
     return
@@ -1560,9 +1633,13 @@ local on_pre_build = function(event)
 
 end
 
-local on_player_created = function(event)
-  local player = game.get_player(event.player_index)
-  if not player then return end
+give_starting_companions = function(player)
+  if not (player and player.valid) then return end
+  if no_companion_forces[player.force.name] then return end
+  if not (player.character and player.character.valid) then return end
+  script_data.given = script_data.given or {}
+  if script_data.given[player.index] then return end
+  script_data.given[player.index] = true
 
   local surface = player.surface
   local position = player.position
@@ -1585,50 +1662,75 @@ local on_player_created = function(event)
   end
 end
 
+local on_player_created = function(event)
+  give_starting_companions(game.get_player(event.player_index))
+end
+
+-- Players who were already on the map when the mod was added never got
+-- on_player_created, so hand theirs out the next time they join.
+local teleport_companions_on_join = on_player_joined_game
+on_player_joined_game = function(event)
+  teleport_companions_on_join(event)
+  give_starting_companions(game.get_player(event.player_index))
+end
+
 local lib = {}
 
-lib.events =
+-- Event names changed between versions; skip any this game does not have.
+local add_events = function(list)
+  local events = {}
+  for _, entry in pairs (list) do
+    local id = defines.events[entry[1]]
+    if id then events[id] = entry[2] end
+  end
+  return events
+end
+
+lib.events = add_events
 {
-  [defines.events.on_built_entity] = on_built_entity,
-  [defines.events.on_entity_destroyed] = on_entity_destroyed,
-  [defines.events.on_tick] = on_tick,
-  [defines.events.on_spider_command_completed] = on_spider_command_completed,
-  [defines.events.on_script_trigger_effect] = on_script_trigger_effect,
-  [defines.events.on_entity_settings_pasted] = on_entity_settings_pasted,
+  {"on_built_entity", on_built_entity},
+  {"on_object_destroyed", on_entity_destroyed},
+  {"on_tick", on_tick},
+  {"on_spider_command_completed", on_spider_command_completed},
+  {"on_script_trigger_effect", on_script_trigger_effect},
+  {"on_entity_settings_pasted", on_entity_settings_pasted},
 
-  [defines.events.on_player_placed_equipment] = on_player_placed_equipment,
-  [defines.events.on_player_removed_equipment] = on_player_removed_equipment,
+  {"on_player_placed_equipment", on_player_placed_equipment},
+  {"on_player_removed_equipment", on_player_removed_equipment},
 
-  [defines.events.on_player_changed_surface] = on_player_changed_surface,
-  [defines.events.on_player_left_game] = on_player_left_game,
-  [defines.events.on_player_joined_game] = on_player_joined_game,
-  [defines.events.on_player_created] = on_player_created,
-  [defines.events.on_player_changed_force] = on_player_changed_force,
-  [defines.events.on_player_driving_changed_state] = on_player_driving_changed_state,
-  [defines.events.on_player_used_spider_remote] = on_player_used_spider_remote,
+  {"on_player_changed_surface", on_player_changed_surface},
+  {"on_player_left_game", on_player_left_game},
+  {"on_player_joined_game", on_player_joined_game},
+  {"on_player_created", on_player_created},
+  {"on_player_changed_force", on_player_changed_force},
+  {"on_player_driving_changed_state", on_player_driving_changed_state},
+  {"on_player_used_spider_remote", on_player_used_spider_remote},
+  {"on_player_used_spidertron_remote", on_player_used_spider_remote},
 
-  [defines.events.on_player_mined_entity] = on_player_mined_entity,
-  [defines.events.on_lua_shortcut] = on_lua_shortcut,
-  [defines.events.on_player_deconstructed_area] = on_player_deconstructed_area,
-  [defines.events.on_pre_build] = on_pre_build,
+  {"on_player_mined_entity", on_player_mined_entity},
+  {"on_lua_shortcut", on_lua_shortcut},
+  {"on_player_deconstructed_area", on_player_deconstructed_area},
+  {"on_pre_build", on_pre_build},
 }
 
 lib.on_load = function()
-  script_data = global.companion or script_data
+  script_data = storage.companion or script_data
   for unit_number, companion in pairs(script_data.companions) do
     setmetatable(companion, Companion.metatable)
   end
 end
 
 lib.on_init = function()
-  global.companion = global.companion or script_data
+  storage.companion = storage.companion or script_data
   local force = game.forces.player
-  if force.max_failed_attempts_per_tick_per_construction_queue == 1 then
-    force.max_failed_attempts_per_tick_per_construction_queue = 4
-  end
-  if force.max_successful_attempts_per_tick_per_construction_queue == 3 then
-    force.max_successful_attempts_per_tick_per_construction_queue = 8
-  end
+  pcall(function()
+    if force.max_failed_attempts_per_tick_per_construction_queue == 1 then
+      force.max_failed_attempts_per_tick_per_construction_queue = 4
+    end
+    if force.max_successful_attempts_per_tick_per_construction_queue == 3 then
+      force.max_successful_attempts_per_tick_per_construction_queue = 8
+    end
+  end)
 end
 
 lib.on_configuration_changed = function()

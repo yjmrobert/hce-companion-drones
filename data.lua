@@ -1,5 +1,9 @@
 local util = require("__core__/lualib/util")
 
+-- A layer nothing else uses: the drone and its leg collide with nothing.
+data:extend{{type = "collision-layer", name = "companion-nothing"}}
+local no_collision = {layers = {["companion-nothing"] = true}, not_colliding_with_itself = true}
+
 local bot = util.copy(data.raw["construction-robot"]["construction-robot"])
 bot.name = "companion-construction-robot"
 bot.localised_name = "Companion construction laser bank. (DO NOT TOUCH)"
@@ -13,13 +17,14 @@ bot.energy_per_move = "0J"
 bot.min_to_charge = 0
 bot.max_to_charge = 0
 bot.working_sound = nil
-bot.minable = {name = "fish", amount = 0, mining_time = 1}
+bot.minable = {mining_time = 1}
 bot.selection_box = {{-0.25,-0.25}, {0.25,0.25}}
 bot.cargo_centered = {0, -1}
 bot.selectable_in_game = false
 bot.draw_cargo = true
 bot.max_health = 9999999
-bot.flags = {"hidden"}
+bot.flags = {"not-on-map"}
+bot.hidden = true
 
 bot.idle = util.empty_sprite()
 bot.idle_with_cargo = util.empty_sprite()
@@ -64,7 +69,8 @@ local bot_item =
   order = "a[robot]-b[construction-robot]",
   place_result = "companion-construction-robot",
   stack_size = 500,
-  flags = {"hidden", "only-in-cursor"}
+  flags = {"only-in-cursor"},
+  hidden = true
 }
 
 local equipment =
@@ -76,8 +82,9 @@ local equipment =
   sprite =
   {
     filename = "__base__/graphics/equipment/personal-roboport-equipment.png",
-    width = 64,
-    height = 64,
+    width = 128,
+    height = 128,
+    scale = 0.5,
     priority = "medium"
   },
 
@@ -121,7 +128,8 @@ local equipment =
   recharging_light = {intensity = 0.4, size = 5},
   stationing_offset = {0, -2},
   charging_station_shift = {0, -2},
-  charging_station_count = 0,
+  -- 2.x robots only go back inside a roboport that has a charging slot to dock at.
+  charging_station_count = 4,
   charging_distance = 0,
   charging_threshold_distance = 0,
   robot_vertical_acceleration = 10,
@@ -149,14 +157,13 @@ local equipment_item =
     },
     {
       icon = "__base__/graphics/equipment/personal-roboport-equipment.png",
-      icon_size = 64,
-      scale = 0.333,
+      icon_size = 128,
+      scale = 0.333 * 0.5,
     }
   },
-  placed_as_equipment_result = "companion-roboport-equipment",
+  place_as_equipment_result = "companion-roboport-equipment",
   subgroup = "companion",
   order = "c",
-  default_request_amount = 1,
   stack_size = 20
 }
 
@@ -248,7 +255,7 @@ local drone =
   braking_force = 1,
   friction_force = 1,
   flags = {"placeable-neutral", "player-creation", "placeable-off-grid"},
-  collision_mask = {},
+  collision_mask = no_collision,
   minable = {result = "companion", mining_time = 1},
   max_health = 250,
   resistances =
@@ -306,7 +313,7 @@ local drone =
   energy_source =
   {
     type = "burner",
-    fuel_category = "chemical",
+    fuel_categories = {"chemical"},
     effectivity = 1,
     fuel_inventory_size = 3,
     smoke =
@@ -336,7 +343,7 @@ local drone =
         leg = "companion-leg",
         mount_position = {0, -1},
         ground_position = {0, -1},
-        blocking_legs = {1},
+        walking_group = 1,
         leg_hit_the_ground_trigger = nil
       }
     },
@@ -391,57 +398,46 @@ local leg =
 
   localised_name = {"entity-name.spidertron-leg"},
   collision_box = nil,
-  collision_mask = {},
+  collision_mask = no_collision,
   selection_box = {{-0, -0}, {0, 0}},
   icon = "__base__/graphics/icons/spidertron.png",
-  icon_size = 64, icon_mipmaps = 4,
+  icon_size = 64,
   walking_sound_volume_modifier = 0,
   target_position_randomisation_distance = 0,
   minimal_step_size = 0,
   working_sound = nil,
-  part_length = 1000000000,
+  knee_height = 1,
+  knee_distance_factor = 0.4,
+  hidden = true,
   initial_movement_speed = 100,
   movement_acceleration = 100,
   max_health = 100,
+  base_position_selection_distance = 3,
   movement_based_position_selection_distance = 3,
   selectable_in_game = false,
-  graphics_set = create_spidertron_leg_graphics_set(0, 1)
+  alert_when_damaged = false,
+  graphics_set = {}
 }
 
 local layers = drone.graphics_set.base_animation.layers
 for k, layer in pairs (layers) do
   layer.repeat_count = 8
-  layer.hr_version.repeat_count = 8
 end
 
 table.insert(layers, 1,
 {
-  filename = "__base__/graphics/entity/rocket-silo/10-jet-flame.png",
+  filename = "__base__/graphics/entity/rocket-silo/rocket-jet.png",
   priority = "medium",
   blend_mode = "additive",
   draw_as_glow = true,
-  width = 87,
-  height = 128,
+  width = 290,
+  height = 288,
   frame_count = 8,
-  line_length = 8,
+  line_length = 4,
   animation_speed = 0.5,
-  scale = 1.13/4,
-  shift = util.by_pixel(-0.5, 20),
+  scale = 0.125,
+  shift = util.by_pixel(-1, 20),
   direction_count = 1,
-  hr_version = {
-    filename = "__base__/graphics/entity/rocket-silo/hr-10-jet-flame.png",
-    priority = "medium",
-    blend_mode = "additive",
-    draw_as_glow = true,
-    width = 172,
-    height = 256,
-    frame_count = 8,
-    line_length = 8,
-    animation_speed = 0.5,
-    scale = 1.13/8,
-    shift = util.by_pixel(-1, 20),
-    direction_count = 1,
-  }
 })
 
 local drone_item =
@@ -467,8 +463,9 @@ local gun =
   sprite =
   {
     filename = "__base__/graphics/equipment/personal-laser-defense-equipment.png",
-    width = 64,
-    height = 64,
+    width = 128,
+    height = 128,
+    scale = 0.5,
     priority = "medium"
   },
   shape =
@@ -494,10 +491,10 @@ local gun =
     --source_direction_count = 64,
     --source_offset = {0, -3.423489 / 4},
     damage_modifier = 1,
+    ammo_category = "laser",
     ammo_type =
     {
-      category = "laser",
-      energy_consumption = "0.1KJ",
+      energy_consumption = "0.1kJ",
       action =
       {
         type = "direct",
@@ -531,14 +528,13 @@ local gun_item =
     },
     {
       icon = "__base__/graphics/equipment/personal-laser-defense-equipment.png",
-      icon_size = 64,
-      scale = 0.333,
+      icon_size = 128,
+      scale = 0.333 * 0.5,
     },
   },
-  placed_as_equipment_result = "companion-defense-equipment",
+  place_as_equipment_result = "companion-defense-equipment",
   subgroup = "companion",
   order = "d",
-  default_request_amount = 1,
   stack_size = 20
 }
 
@@ -600,8 +596,9 @@ local shield =
   sprite =
   {
     filename = "__base__/graphics/equipment/energy-shield-equipment.png",
-    width = 64,
-    height = 64,
+    width = 128,
+    height = 128,
+    scale = 0.5,
     priority = "medium"
   },
   shape =
@@ -635,14 +632,13 @@ local shield_item =
     },
     {
       icon = "__base__/graphics/equipment/energy-shield-equipment.png",
-      icon_size = 64,
-      scale = 0.333,
+      icon_size = 128,
+      scale = 0.333 * 0.5,
     }
   },
-  placed_as_equipment_result = "companion-shield-equipment",
+  place_as_equipment_result = "companion-shield-equipment",
   subgroup = "companion",
   order = "e",
-  default_request_amount = 1,
   stack_size = 20
 }
 
@@ -653,8 +649,9 @@ local battery =
   sprite =
   {
     filename = "__base__/graphics/equipment/battery-equipment.png",
-    width = 32,
-    height = 64,
+    width = 64,
+    height = 128,
+    scale = 0.5,
     priority = "medium"
   },
   shape =
@@ -678,10 +675,9 @@ local battery_item =
   name = "companion-battery-equipment",
   icon = "__Companion_Drones__/drone-icon.png",
   icon_size = 200,
-  placed_as_equipment_result = "companion-battery-equipment",
+  place_as_equipment_result = "companion-battery-equipment",
   subgroup = "companion",
   order = "e[robotics]-a[personal-roboport-equipment]",
-  default_request_amount = 1,
   stack_size = 20
 }
 
@@ -699,9 +695,10 @@ local reactor =
   localised_name = {"companion-reactor"},
   sprite =
   {
-    filename = "__base__/graphics/equipment/fusion-reactor-equipment.png",
-    width = 128,
-    height = 128,
+    filename = "__base__/graphics/equipment/fission-reactor-equipment.png",
+    width = 256,
+    height = 256,
+    scale = 0.5,
     priority = "medium"
   },
   shape =
@@ -731,15 +728,14 @@ local reactor_item =
       icon_size = 200
     },
     {
-      icon = "__base__/graphics/equipment/fusion-reactor-equipment.png",
-      icon_size = 128,
-      scale = 0.333 * 0.5,
+      icon = "__base__/graphics/equipment/fission-reactor-equipment.png",
+      icon_size = 256,
+      scale = 0.333 * 0.25,
     }
   },
-  placed_as_equipment_result = "companion-reactor-equipment",
+  place_as_equipment_result = "companion-reactor-equipment",
   subgroup = "companion",
   order = "b",
-  default_request_amount = 1,
   stack_size = 20
 }
 
@@ -752,13 +748,13 @@ local recipes =
     energy_required = 15,
     ingredients =
     {
-      {"electronic-circuit", 100},
-      {"iron-gear-wheel", 50},
-      {"iron-plate", 50},
-      {"copper-cable", 50},
-      {"raw-fish", 1},
+      {type = "item", name = "electronic-circuit", amount = 100},
+      {type = "item", name = "iron-gear-wheel", amount = 50},
+      {type = "item", name = "iron-plate", amount = 50},
+      {type = "item", name = "copper-cable", amount = 50},
+      {type = "item", name = "raw-fish", amount = 1},
     },
-    result = "companion"
+    results = {{type = "item", name = "companion", amount = 1}}
   },
   {
     type = "recipe",
@@ -767,10 +763,10 @@ local recipes =
     energy_required = 10,
     ingredients =
     {
-      {"electronic-circuit", 100},
-      {"iron-gear-wheel", 50}
+      {type = "item", name = "electronic-circuit", amount = 100},
+      {type = "item", name = "iron-gear-wheel", amount = 50}
     },
-    result = "companion-reactor-equipment"
+    results = {{type = "item", name = "companion-reactor-equipment", amount = 1}}
   },
   {
     type = "recipe",
@@ -779,10 +775,10 @@ local recipes =
     energy_required = 10,
     ingredients =
     {
-      {"iron-gear-wheel", 20},
-      {"copper-plate", 20}
+      {type = "item", name = "iron-gear-wheel", amount = 20},
+      {type = "item", name = "copper-plate", amount = 20}
     },
-    result = "companion-shield-equipment"
+    results = {{type = "item", name = "companion-shield-equipment", amount = 1}}
   },
   {
     type = "recipe",
@@ -791,10 +787,10 @@ local recipes =
     energy_required = 10,
     ingredients =
     {
-      {"iron-plate", 20},
-      {"iron-stick", 20}
+      {type = "item", name = "iron-plate", amount = 20},
+      {type = "item", name = "iron-stick", amount = 20}
     },
-    result = "companion-roboport-equipment"
+    results = {{type = "item", name = "companion-roboport-equipment", amount = 1}}
   },
   {
     type = "recipe",
@@ -803,10 +799,10 @@ local recipes =
     energy_required = 10,
     ingredients =
     {
-      {"iron-gear-wheel", 15},
-      {"copper-cable", 10},
+      {type = "item", name = "iron-gear-wheel", amount = 15},
+      {type = "item", name = "copper-cable", amount = 10},
     },
-    result = "companion-defense-equipment"
+    results = {{type = "item", name = "companion-defense-equipment", amount = 1}}
   }
 }
 
@@ -853,10 +849,10 @@ local attack_shortcut =
   order = "a[companion-drones]",
   action = "lua",
   style = "default",
-  icon = attack_icon,
-  small_icon = attack_icon,
-  disabled_icon = attack_icon_disabled,
-  disabled_small_icon = attack_icon_disabled,
+  icon = "__Companion_Drones__/drone-attack-shortcut.png",
+  icon_size = 200,
+  small_icon = "__Companion_Drones__/drone-attack-shortcut.png",
+  small_icon_size = 200,
   toggleable = true
 }
 
@@ -887,10 +883,10 @@ local construct_shortcut =
   order = "a[companion-drones]",
   action = "lua",
   style = "default",
-  icon = construct_icon,
-  small_icon = construct_icon,
-  disabled_icon = construct_icon_disabled,
-  disabled_small_icon = construct_icon_disabled,
+  icon = "__Companion_Drones__/drone-construction-shortcut.png",
+  icon_size = 200,
+  small_icon = "__Companion_Drones__/drone-construction-shortcut.png",
+  small_icon_size = 200,
   toggleable = true
 }
 
