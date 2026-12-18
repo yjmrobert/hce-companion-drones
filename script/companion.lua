@@ -1255,11 +1255,14 @@ local hold_speed_stickers = function()
   end
 end
 
+local check_starting_companions
+
 local on_tick = function(event)
   hold_speed_stickers()
   update_active_companions(event)
   check_job_search(event)
   check_follow_update(event)
+  check_starting_companions(event)
 end
 
 local on_spider_command_completed = function(event)
@@ -1666,6 +1669,21 @@ local on_player_created = function(event)
   give_starting_companions(game.get_player(event.player_index))
 end
 
+-- The first player of a freeplay game is created inside the crash site cutscene and has no
+-- character until it ends, so try again when a cutscene ends or the player gets a body.
+local on_player_got_body = function(event)
+  give_starting_companions(game.get_player(event.player_index))
+end
+
+-- Catches every other way of getting a character late, such as a script creating one.
+check_starting_companions = function(event)
+  if event.tick % 120 ~= 0 then return end
+  local given = script_data.given or {}
+  for _, player in pairs(game.connected_players) do
+    if not given[player.index] then give_starting_companions(player) end
+  end
+end
+
 -- Players who were already on the map when the mod was added never got
 -- on_player_created, so hand theirs out the next time they join.
 local teleport_companions_on_join = on_player_joined_game
@@ -1702,6 +1720,9 @@ lib.events = add_events
   {"on_player_left_game", on_player_left_game},
   {"on_player_joined_game", on_player_joined_game},
   {"on_player_created", on_player_created},
+  {"on_cutscene_finished", on_player_got_body},
+  {"on_cutscene_cancelled", on_player_got_body},
+  {"on_player_respawned", on_player_got_body},
   {"on_player_changed_force", on_player_changed_force},
   {"on_player_driving_changed_state", on_player_driving_changed_state},
   {"on_player_used_spider_remote", on_player_used_spider_remote},

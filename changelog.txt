@@ -1,4 +1,9 @@
 ---------------------------------------------------------------------------------------------------
+Version: 2.1.1
+Date: 2026-12-18
+  Bugfixes:
+    - The first player of a new game now starts with their two companions. They were skipped during the crash site cutscene and only showed up after rejoining.
+---------------------------------------------------------------------------------------------------
 Version: 2.1.0
 Date: 2026-12-18
   Changes:

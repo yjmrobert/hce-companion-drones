@@ -21,8 +21,19 @@ steps[5] = function(p)
   game.forces.enemy.set_evolution_factor(0, s)
   game.map_settings.enemy_expansion.enabled = false
 end
+-- Freeplay creates its first player inside the crash site cutscene, where the player has no
+-- character. The companions must arrive when the cutscene ends.
+script.on_event(defines.events.on_player_created, function(event)
+  local p = game.get_player(event.player_index)
+  p.set_controller{type = defines.controllers.cutscene, waypoints = {{position = {2, 2}, transition_time = 2, time_to_wait = 2}}, start_position = p.position}
+end)
+steps[2] = function(p)
+  local n = p.surface.count_entities_filtered{name = "companion"}
+  check(p.controller_type == defines.controllers.cutscene and n == 0, "no companions while the opening cutscene plays (" .. n .. ")")
+end
 steps[10] = function(p)
-  check(p.surface.count_entities_filtered{name = "companion"} == 2, "a new player gets two companions")
+  check(p.controller_type == defines.controllers.character, "the cutscene is over")
+  check(p.surface.count_entities_filtered{name = "companion"} == 2, "a new player gets two companions once the cutscene ends")
   check(p.is_shortcut_available("companion-construction-toggle") and p.is_shortcut_toggled("companion-construction-toggle"), "construction shortcut is on")
   check(p.is_shortcut_available("companion-attack-toggle") and p.is_shortcut_toggled("companion-attack-toggle"), "attack shortcut is on")
   p.insert{name = "iron-chest", count = 10}; p.insert{name = "coal", count = 50}
