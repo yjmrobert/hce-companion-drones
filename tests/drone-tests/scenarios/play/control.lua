@@ -3,10 +3,10 @@
 local fails, checks = {}, 0
 local function check(ok, msg)
   checks = checks + 1
-  log("[drone-test] " .. (ok and "PASS " or "FAIL ") .. msg)
+  log("[test] " .. (ok and "PASS " or "FAIL ") .. msg)
   if not ok then fails[#fails + 1] = msg end
 end
-local has_mining = script.active_mods["Mining_Drones"] ~= nil
+local has_mining = script.active_mods["hce-mining-drones"] ~= nil
 local steps = {}
 
 steps[5] = function(p)
@@ -37,10 +37,6 @@ end
 steps[1800] = function(p)
   local n = p.surface.count_entities_filtered{name = "iron-chest", area = {{7, 7}, {13, 9}}}
   check(n == 0, "companions deconstructed the chests (" .. n .. " left)")
-  for _, c in pairs(p.surface.find_entities_filtered{name = "companion"}) do
-    log("[drone-test] companion trunk=" .. serpent.line(c.get_inventory(defines.inventory.spider_trunk).get_contents()) .. " dist=" .. math.floor(((c.position.x-p.position.x)^2+(c.position.y-p.position.y)^2)^0.5) .. " active=" .. tostring(c.active))
-  end
-  log("[drone-test] robots=" .. p.surface.count_entities_filtered{type = "construction-robot"} .. " ground=" .. p.surface.count_entities_filtered{type = "item-entity"} .. " trash=" .. serpent.line(p.get_inventory(defines.inventory.character_trash).get_contents()))
   check(p.get_item_count("iron-chest") == 10, "the chests came back to the player (" .. p.get_item_count("iron-chest") .. ")")
   for i = 1, 3 do p.surface.create_entity{name = "small-biter", position = {-14, -10 - i}, force = "enemy"} end
 end
@@ -66,7 +62,7 @@ steps[6300] = function(p)
     local d = steps.depot
     local ore = d.get_output_inventory().get_item_count("iron-ore")
     local drones = p.surface.count_entities_filtered{name = "mining-drone"} 
-    log("[drone-test] depot ore=" .. ore .. " drones out=" .. drones .. " recipe=" .. tostring(d.get_recipe() and d.get_recipe().name))
+    log("[test] depot ore=" .. ore .. " drones out=" .. drones .. " recipe=" .. tostring(d.get_recipe() and d.get_recipe().name))
     check(ore > 0, "mining drones brought iron ore to the depot (" .. ore .. ")")
   end
   check(p.surface.count_entities_filtered{name = "companion"} == 2, "both companions are still alive")
@@ -85,15 +81,6 @@ end
 script.on_event(defines.events.on_tick, function()
   local p = game.players[1]
   if not p then return end
-  if game.tick > 900 and game.tick < 1800 and game.tick % 150 == 0 then
-    for _, c in pairs(p.surface.find_entities_filtered{name = "companion"}) do
-      log("[drone-test] t=" .. game.tick .. " C" .. c.unit_number .. " pos=" .. serpent.line(c.position) .. " dest=" .. serpent.line(c.autopilot_destination) .. " follow=" .. tostring(c.follow_target and c.follow_target.name) .. " speed=" .. c.speed .. " burning=" .. tostring(c.burner.currently_burning and c.burner.currently_burning.name.name) .. " heat=" .. c.burner.remaining_burning_fuel .. " fuel=" .. serpent.line(c.burner.inventory.get_contents()) .. " stickers=" .. #(c.stickers or {}) .. " robots=" .. (c.logistic_network and c.logistic_network.all_construction_robots or -1) .. "/" .. (c.logistic_network and c.logistic_network.available_construction_robots or -1) .. " ply=" .. serpent.line(p.position))
-    end
-    for _, r in pairs(p.surface.find_entities_filtered{type = "construction-robot"}) do
-      local c = p.surface.find_entities_filtered{name = "companion", position = r.position, radius = 50, limit = 1}[1]
-      log("[drone-test] t=" .. game.tick .. " robot at " .. serpent.line(r.position) .. " energy=" .. r.energy .. " cargo=" .. serpent.line(r.get_inventory(defines.inventory.robot_cargo).get_contents()) .. " net=" .. tostring(r.logistic_network and r.logistic_network.valid) .. " companion at " .. serpent.line(c and c.position))
-    end
-  end
   local f = steps[game.tick]
   if f then f(p) end
 end)

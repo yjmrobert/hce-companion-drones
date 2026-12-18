@@ -1,0 +1,89 @@
+name: CI
+
+# Every push and pull request is tested.
+# Pushing a tag such as v2.1.0 also publishes that version to the mod portal and GitHub,
+# and puts portal-description.md on the mod's portal page.
+# Running it by hand from the Actions tab checks that the portal accepts the API key.
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        factorio: [stable, latest]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download Factorio headless (${{ matrix.factorio }})
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/factorio.tar.xz" "https://factorio.com/get-download/${{ matrix.factorio }}/headless/linux64"
+          tar -xJf "$RUNNER_TEMP/factorio.tar.xz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/factorio/bin/x64/factorio" --version | head -1
+      - name: Build
+        run: ./build.sh
+      - name: Check every image and sound the mod uses
+        run: python3 tests/assets.py "$RUNNER_TEMP/factorio" dist/*.zip
+      - name: Play the mod headless
+        run: tests/run.sh "$RUNNER_TEMP/factorio"
+      - name: Keep the tested zip
+        if: matrix.factorio == 'stable'
+        uses: actions/upload-artifact@v7
+        with:
+          name: mod
+          path: dist/*.zip
+          if-no-files-found: error
+
+  portal-key:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/portal.sh check
+        env:
+          FACTORIO_API_KEY: ${{ secrets.FACTORIO_API_KEY }}
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: publish
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: mod
+          path: dist
+      - name: Check that the tag matches the mod version
+        run: |
+          V=$(jq -r .version info.json); MOD=$(jq -r .name info.json)
+          [ "v$V" = "$GITHUB_REF_NAME" ] || { echo "::error::Tag $GITHUB_REF_NAME does not match version $V in info.json"; exit 1; }
+          tr -d '\r' < changelog.txt | grep -qx "Version: $V" || { echo "::error::changelog.txt has no entry for $V"; exit 1; }
+          echo "V=$V" >> "$GITHUB_ENV"; echo "MOD=$MOD" >> "$GITHUB_ENV"
+      - name: Upload to the mod portal
+        run: scripts/portal.sh upload "dist/${MOD}_$V.zip"
+        env:
+          FACTORIO_API_KEY: ${{ secrets.FACTORIO_API_KEY }}
+      - name: Update the portal page text
+        # A refused edit must not stop the release that was just uploaded.
+        run: scripts/portal.sh describe portal-description.md || echo "::warning::The portal page text was not updated"
+        env:
+          FACTORIO_API_KEY: ${{ secrets.FACTORIO_API_KEY }}
+      - name: Create the GitHub release
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then echo "Release already exists"; exit 0; fi
+          tr -d '\r' < changelog.txt | awk -v v="Version: $V" '$0==v{on=1;next} /^-----/{if(on)exit} on&&!/^Date:/' > notes.md
+          gh release create "$GITHUB_REF_NAME" "dist/${MOD}_$V.zip" --verify-tag --title "$V" --notes-file notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -1,4 +1,12 @@
 ---------------------------------------------------------------------------------------------------
+Version: 2.1.0
+Date: 2026-12-18
+  Changes:
+    - Updated for Factorio 2.1.
+    - Renamed to hce-companion-drones. This is a continuation of Companion Drones by Klonan.
+    - Players who join the hive in Hive Commander Evolved get no companions.
+    - Players who were already on a map when the mod is added get their companions the next time they join.
+---------------------------------------------------------------------------------------------------
 Version: 1.0.25
 Date: 2023-02-21
   Changes:

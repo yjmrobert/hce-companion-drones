@@ -1,13 +1,14 @@
 {
-  "name": "Companion_Drones",
+  "name": "hce-companion-drones",
   "version": "2.1.0",
-  "title": "Companion Drones",
-  "author": "Klonan",
+  "title": "HCE Companion Drones",
+  "author": "Klonan, yjmrobert",
   "contact": "",
-  "homepage": "",
-  "description": "Adds friends",
+  "homepage": "https://github.com/yjmrobert/hce-companion-drones",
+  "description": "Two flying companions that follow you, build and deconstruct from your inventory, and shoot what attacks you. Klonan's Companion Drones, updated for Factorio 2.1 and made to work with Hive Commander Evolved.",
   "dependencies": [
-    "base >= 2.1.0"
+    "base >= 2.1.0",
+    "! Companion_Drones"
   ],
   "factorio_version": "2.1"
 }
